@@ -9,6 +9,20 @@ use indicatif::ProgressBar;
 
 use crate::error::{Error, ErrorKind, Result, WithDesc};
 
+fn is_safe_archive_path(path: &Path) -> bool {
+    path.components().all(|component| {
+        matches!(
+            component,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    })
+}
+
+fn contains_parent_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+}
+
 fn ensure_dir_exists(path: &Path) -> Result<()> {
     if !path.exists() {
         std::fs::create_dir_all(path).with_desc("Failed to create directory")?;
@@ -201,6 +215,11 @@ mod tar {
             {
                 let mut entry = entry.with_desc("Invalid file entry in archive")?;
                 let entry_path = entry.path().with_desc("Invalid file path in archive")?;
+                if !is_safe_archive_path(entry_path.as_ref()) {
+                    return Err(
+                        Error::new(ErrorKind::Extract).with_desc("Unsafe file path in tar archive")
+                    );
+                }
                 let dst = match mapper(entry_path.as_ref()) {
                     Some(path) => {
                         ui.set_message(format!(
@@ -213,6 +232,11 @@ mod tar {
                     }
                     None => continue,
                 };
+                if contains_parent_component(&dst) {
+                    return Err(
+                        Error::new(ErrorKind::Extract).with_desc("Unsafe mapped extraction path")
+                    );
+                }
 
                 if let Some(parent) = dst.parent() {
                     ensure_dir_exists(parent)?;
@@ -234,6 +258,34 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[cfg(feature = "tar")]
+    fn create_tar(archive_path: &Path, path: &str, content: &[u8]) {
+        use std::io::Write;
+
+        let mut header = [0u8; 512];
+        header[..path.len()].copy_from_slice(path.as_bytes());
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size = format!("{:011o}\0", content.len());
+        header[124..136].copy_from_slice(size.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].fill(b' ');
+        header[156] = b'0';
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let checksum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+        let checksum = format!("{checksum:06o}\0 ");
+        header[148..156].copy_from_slice(checksum.as_bytes());
+
+        let mut file = fs::File::create(archive_path).unwrap();
+        file.write_all(&header).unwrap();
+        file.write_all(content).unwrap();
+        let padding = (512 - (content.len() % 512)) % 512;
+        file.write_all(&vec![0; padding]).unwrap();
+        file.write_all(&[0; 1024]).unwrap();
+    }
 
     /// Helper to create a test directory structure
     #[allow(dead_code)]
@@ -546,6 +598,45 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Extract);
+    }
+
+    #[cfg(feature = "tar")]
+    #[test]
+    fn test_tar_rejects_parent_components_before_mapping() {
+        let temp_dir = TempDir::new().unwrap();
+        let archive_path = temp_dir.path().join("traversal.tar");
+        let extract_dir = temp_dir.path().join("extract");
+        let outside = temp_dir.path().join("outside.txt");
+
+        fs::create_dir(&extract_dir).unwrap();
+        create_tar(&archive_path, "resource/../../outside.txt", b"outside");
+
+        let result = ArchiveFile::new(&archive_path)
+            .extract(ProgressBar::hidden(), |path| Some(extract_dir.join(path)));
+
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Extract);
+        assert!(!outside.exists());
+    }
+
+    #[cfg(feature = "tar")]
+    #[test]
+    fn test_tar_rejects_parent_components_after_mapping() {
+        let temp_dir = TempDir::new().unwrap();
+        let archive_path = temp_dir.path().join("mapped-traversal.tar");
+        let extract_dir = temp_dir.path().join("extract");
+        let outside = temp_dir.path().join("outside.txt");
+
+        fs::create_dir(&extract_dir).unwrap();
+        create_tar(&archive_path, "resource/file.txt", b"outside");
+
+        let result = ArchiveFile::new(&archive_path).extract(ProgressBar::hidden(), |_path| {
+            Some(extract_dir.join("..").join("outside.txt"))
+        });
+
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Extract);
+        assert!(!outside.exists());
     }
 
     #[test]

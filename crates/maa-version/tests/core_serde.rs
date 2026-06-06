@@ -7,6 +7,7 @@ fn deserialize_from_json() {
             {
                 "name": "MAA-v4.26.1-linux-x86_64.tar.gz",
                 "size": 155241185,
+                "sha256sum": "1111111111111111111111111111111111111111111111111111111111111111",
                 "browser_download_url": "https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/v4.26.1/MAA-v4.26.1-linux-x86_64.tar.gz",
                 "mirrors": [
                     "https://mirror1.example.com/MAA-v4.26.1-linux-x86_64.tar.gz",
@@ -16,6 +17,7 @@ fn deserialize_from_json() {
             {
                 "name": "MAA-v4.26.1-win-x64.zip",
                 "size": 150092421,
+                "sha256sum": "2222222222222222222222222222222222222222222222222222222222222222",
                 "browser_download_url": "https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/v4.26.1/MAA-v4.26.1-win-x64.zip",
                 "mirrors": [
                     "https://mirror1.example.com/MAA-v4.26.1-win-x64.zip"
@@ -36,6 +38,10 @@ fn deserialize_from_json() {
     assert_eq!(linux_asset.name, "MAA-v4.26.1-linux-x86_64.tar.gz");
     assert_eq!(linux_asset.size, 155241185);
     assert_eq!(
+        linux_asset.sha256sum,
+        "1111111111111111111111111111111111111111111111111111111111111111"
+    );
+    assert_eq!(
         linux_asset.browser_download_url,
         "https://github.com/MaaAssistantArknights/MaaAssistantArknights/releases/download/v4.26.1/MAA-v4.26.1-linux-x86_64.tar.gz"
     );
@@ -48,6 +54,10 @@ fn deserialize_from_json() {
         .unwrap();
     assert_eq!(win_asset.name, "MAA-v4.26.1-win-x64.zip");
     assert_eq!(win_asset.size, 150092421);
+    assert_eq!(
+        win_asset.sha256sum,
+        "2222222222222222222222222222222222222222222222222222222222222222"
+    );
     assert_eq!(win_asset.mirrors.len(), 1);
 
     // Test asset not found
@@ -84,6 +94,7 @@ fn deserialize_real_maa_core_version_json() {
         .find(|a| a.name.contains("linux-x86_64"))
         .unwrap();
     assert_eq!(linux_x64.size, 155241185);
+    assert_eq!(linux_x64.sha256sum.len(), 64);
     assert_eq!(linux_x64.mirrors.len(), 3);
 
     let linux_aarch64 = details
@@ -92,6 +103,7 @@ fn deserialize_real_maa_core_version_json() {
         .find(|a| a.name.contains("linux-aarch64"))
         .unwrap();
     assert_eq!(linux_aarch64.size, 152067668);
+    assert_eq!(linux_aarch64.sha256sum.len(), 64);
     assert_eq!(linux_aarch64.mirrors.len(), 3);
 
     let win_x64 = details
@@ -100,6 +112,7 @@ fn deserialize_real_maa_core_version_json() {
         .find(|a| a.name.contains("win-x64"))
         .unwrap();
     assert_eq!(win_x64.size, 150092421);
+    assert_eq!(win_x64.sha256sum.len(), 64);
     assert_eq!(win_x64.mirrors.len(), 3);
 
     let win_arm64 = details
@@ -108,6 +121,7 @@ fn deserialize_real_maa_core_version_json() {
         .find(|a| a.name.contains("win-arm64"))
         .unwrap();
     assert_eq!(win_arm64.size, 148806502);
+    assert_eq!(win_arm64.sha256sum.len(), 64);
     assert_eq!(win_arm64.mirrors.len(), 3);
 
     let macos = details
@@ -116,5 +130,6 @@ fn deserialize_real_maa_core_version_json() {
         .find(|a| a.name.contains("macos-runtime-universal"))
         .unwrap();
     assert_eq!(macos.size, 164012486);
+    assert_eq!(macos.sha256sum.len(), 64);
     assert_eq!(macos.mirrors.len(), 3);
 }

@@ -2,17 +2,20 @@
 
 use std::{
     env::consts::{ARCH, DLL_PREFIX, DLL_SUFFIX, OS},
+    fs,
     path::{self, Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
 use maa_dirs::{self, Ensure, MAA_CORE_LIB};
 use maa_installer::{
+    error::WithDesc,
     manifest::{Asset, Manifest},
-    verify::SizeVerifier,
+    verify::{SizeVerifier, digest::DigestVerifier},
 };
 use maa_version::{VersionManifest, core};
 use semver::Version;
+use sha2::Sha256;
 
 // use super::reporter::StepReporter;
 use crate::{
@@ -66,7 +69,7 @@ impl Manifest for CoreManifest {
 }
 
 impl Asset for CoreAsset<'_> {
-    type Verifier = SizeVerifier;
+    type Verifier = (SizeVerifier, DigestVerifier<Sha256>);
 
     fn name(&self) -> &str {
         &self.0.name
@@ -91,7 +94,10 @@ impl Asset for CoreAsset<'_> {
     }
 
     fn verifier(&self) -> maa_installer::error::Result<Self::Verifier> {
-        Ok(SizeVerifier::new(self.0.size))
+        Ok((
+            SizeVerifier::new(self.0.size),
+            DigestVerifier::<Sha256>::from_hex_str(&self.0.sha256sum)?,
+        ))
     }
 }
 
@@ -140,6 +146,14 @@ fn extract_mapper(
                     // I don't know why
                     let mut dest = resource_dir.to_path_buf();
                     for c in path_components.by_ref() {
+                        if matches!(
+                            c,
+                            path::Component::ParentDir
+                                | path::Component::RootDir
+                                | path::Component::Prefix(_)
+                        ) {
+                            return None;
+                        }
                         dest.push(c);
                     }
                     return Some(dest);
@@ -158,25 +172,58 @@ fn extract_mapper(
     None
 }
 
+fn replace_component_dir(stage_dir: &Path, target_dir: &Path) -> maa_installer::error::Result<()> {
+    if !stage_dir.exists() {
+        return Ok(());
+    }
+
+    target_dir.ensure_clean()?;
+    for entry in fs::read_dir(stage_dir).with_desc("Failed to read staged component directory")? {
+        let entry = entry.with_desc("Failed to read staged component entry")?;
+        fs::rename(entry.path(), target_dir.join(entry.file_name()))
+            .with_desc("Failed to move staged component into place")?;
+    }
+
+    Ok(())
+}
+
 fn create_and_exec_installer(args: &CommonArgs, current_version: Option<&Version>) -> Result<()> {
     let config = CLI_CONFIG.core_config().apply_args(args);
     let lib_dir = maa_dirs::library();
     let resource_dir = maa_dirs::resource();
-    let components = config.components();
+    let components = config.components().clone();
+    let extract_components = components.clone();
+
+    let staging_dir = tempfile::Builder::new()
+        .prefix("maa-core-install-")
+        .tempdir_in(maa_dirs::cache().ensure()?)
+        .context("Failed to create MaaCore staging directory")?;
+    let staged_lib_dir = staging_dir.path().join("lib");
+    let staged_resource_dir = staging_dir.path().join("resource");
+    let extract_lib_dir = staged_lib_dir.clone();
+    let extract_resource_dir = staged_resource_dir.clone();
 
     let installer = maa_installer::installer::Installer::new(
         crate::state::AGENT.clone(),
         config.api_url(),
         CoreManifest::from_reader,
-        |src| extract_mapper(src, lib_dir, resource_dir, components),
+        move |src| {
+            extract_mapper(
+                src,
+                &extract_lib_dir,
+                &extract_resource_dir,
+                &extract_components,
+            )
+        },
     )
     .with_test_duration(config.test_time())
-    .with_pre_install_hook(move || {
+    .with_post_install_hook(move || {
+        let _staging_dir = staging_dir;
         if components.library {
-            lib_dir.ensure_clean()?;
+            replace_component_dir(&staged_lib_dir, lib_dir)?;
         }
         if components.resource {
-            resource_dir.ensure_clean()?;
+            replace_component_dir(&staged_resource_dir, resource_dir)?;
         }
         Ok(())
     });
@@ -271,6 +318,15 @@ mod tests {
                 &config
             ),
             Some(resource_dir.join("config.json"))
+        );
+        assert_eq!(
+            extract_mapper(
+                &Path::new("resource").join("..").join("outside.json"),
+                lib_dir,
+                resource_dir,
+                &config
+            ),
+            None
         );
         assert_eq!(
             extract_mapper(Path::new("misc"), lib_dir, resource_dir, &config),
@@ -432,6 +488,41 @@ mod tests {
         }
 
         #[test]
+        fn test_verifier_requires_sha256() {
+            use maa_installer::verify::Verifier;
+
+            let manifest_asset = core::Asset {
+                name: "MAA-v4.26.1-linux-x86_64.tar.gz".to_string(),
+                size: 12,
+                sha256sum: "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+                    .to_string(),
+                browser_download_url: "https://example.com/core.tar.gz".to_string(),
+                mirrors: vec![],
+            };
+            let asset = CoreAsset(&manifest_asset);
+            let mut verifier = asset.verifier().unwrap();
+
+            verifier.update(b"hello world\n");
+            assert!(verifier.verify().is_ok());
+            verifier.update(b"same length!");
+            assert!(verifier.verify().is_err());
+        }
+
+        #[test]
+        fn test_invalid_sha256_rejects_verifier() {
+            let manifest_asset = core::Asset {
+                name: "MAA-v4.26.1-linux-x86_64.tar.gz".to_string(),
+                size: 12,
+                sha256sum: "not-a-sha256".to_string(),
+                browser_download_url: "https://example.com/core.tar.gz".to_string(),
+                mirrors: vec![],
+            };
+            let asset = CoreAsset(&manifest_asset);
+
+            assert!(asset.verifier().is_err());
+        }
+
+        #[test]
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         fn test_asset_linux_x86_64() {
             let asset = MANIFEST
@@ -489,6 +580,47 @@ mod tests {
             assert!(asset.url().contains("macos-runtime-universal.zip"));
             assert!(asset.verifier().is_ok());
             assert!(asset.mirror_opts().is_some());
+        }
+    }
+
+    mod staged_install {
+        use super::*;
+
+        #[test]
+        fn missing_stage_keeps_existing_target() {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let stage_dir = temp_dir.path().join("missing-stage");
+            let target_dir = temp_dir.path().join("target");
+
+            target_dir.ensure().unwrap();
+            fs::write(target_dir.join("old.txt"), b"old").unwrap();
+
+            replace_component_dir(&stage_dir, &target_dir).unwrap();
+
+            assert_eq!(
+                fs::read_to_string(target_dir.join("old.txt")).unwrap(),
+                "old"
+            );
+        }
+
+        #[test]
+        fn replaces_target_after_staging_exists() {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let stage_dir = temp_dir.path().join("stage");
+            let target_dir = temp_dir.path().join("target");
+
+            stage_dir.ensure().unwrap();
+            target_dir.ensure().unwrap();
+            fs::write(stage_dir.join("new.txt"), b"new").unwrap();
+            fs::write(target_dir.join("old.txt"), b"old").unwrap();
+
+            replace_component_dir(&stage_dir, &target_dir).unwrap();
+
+            assert!(!target_dir.join("old.txt").exists());
+            assert_eq!(
+                fs::read_to_string(target_dir.join("new.txt")).unwrap(),
+                "new"
+            );
         }
     }
 }

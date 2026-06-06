@@ -56,6 +56,7 @@ pub mod core {
     pub struct Asset {
         pub name: String,
         pub size: u64,
+        pub sha256sum: String,
         pub browser_download_url: String,
         pub mirrors: Vec<String>,
     }
@@ -242,6 +243,8 @@ mod tests {
             let asset = Asset {
                 name: "MAA-v4.26.1-linux-x86_64.tar.gz".to_string(),
                 size: 155241185,
+                sha256sum: "1111111111111111111111111111111111111111111111111111111111111111"
+                    .to_string(),
                 browser_download_url: "https://github.com/example/file.tar.gz".to_string(),
                 mirrors: vec![
                     "https://mirror1.example.com/file.tar.gz".to_string(),
@@ -252,12 +255,16 @@ mod tests {
             assert_tokens(&asset, &[
                 Token::Struct {
                     name: "Asset",
-                    len: 4,
+                    len: 5,
                 },
                 Token::Str("name"),
                 Token::BorrowedStr("MAA-v4.26.1-linux-x86_64.tar.gz"),
                 Token::Str("size"),
                 Token::U64(155241185),
+                Token::Str("sha256sum"),
+                Token::BorrowedStr(
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                ),
                 Token::Str("browser_download_url"),
                 Token::BorrowedStr("https://github.com/example/file.tar.gz"),
                 Token::Str("mirrors"),
@@ -275,12 +282,16 @@ mod tests {
                 Asset {
                     name: "MAA-v4.26.1-linux-x86_64.tar.gz".to_string(),
                     size: 155241185,
+                    sha256sum: "1111111111111111111111111111111111111111111111111111111111111111"
+                        .to_string(),
                     browser_download_url: "https://github.com/example/linux.tar.gz".to_string(),
                     mirrors: vec!["https://mirror.example.com/linux.tar.gz".to_string()],
                 },
                 Asset {
                     name: "MAA-v4.26.1-win-x64.zip".to_string(),
                     size: 150092421,
+                    sha256sum: "2222222222222222222222222222222222222222222222222222222222222222"
+                        .to_string(),
                     browser_download_url: "https://github.com/example/win.zip".to_string(),
                     mirrors: vec!["https://mirror.example.com/win.zip".to_string()],
                 },
@@ -297,12 +308,16 @@ mod tests {
                 Token::Seq { len: Some(2) },
                 Token::Struct {
                     name: "Asset",
-                    len: 4,
+                    len: 5,
                 },
                 Token::Str("name"),
                 Token::BorrowedStr("MAA-v4.26.1-linux-x86_64.tar.gz"),
                 Token::Str("size"),
                 Token::U64(155241185),
+                Token::Str("sha256sum"),
+                Token::BorrowedStr(
+                    "1111111111111111111111111111111111111111111111111111111111111111",
+                ),
                 Token::Str("browser_download_url"),
                 Token::BorrowedStr("https://github.com/example/linux.tar.gz"),
                 Token::Str("mirrors"),
@@ -312,12 +327,16 @@ mod tests {
                 Token::StructEnd,
                 Token::Struct {
                     name: "Asset",
-                    len: 4,
+                    len: 5,
                 },
                 Token::Str("name"),
                 Token::BorrowedStr("MAA-v4.26.1-win-x64.zip"),
                 Token::Str("size"),
                 Token::U64(150092421),
+                Token::Str("sha256sum"),
+                Token::BorrowedStr(
+                    "2222222222222222222222222222222222222222222222222222222222222222",
+                ),
                 Token::Str("browser_download_url"),
                 Token::BorrowedStr("https://github.com/example/win.zip"),
                 Token::Str("mirrors"),
@@ -336,6 +355,8 @@ mod tests {
                 assets: vec![Asset {
                     name: "test.zip".to_string(),
                     size: 123456,
+                    sha256sum: "3333333333333333333333333333333333333333333333333333333333333333"
+                        .to_string(),
                     browser_download_url: "https://example.com/test.zip".to_string(),
                     mirrors: vec!["https://mirror.example.com/test.zip".to_string()],
                 }],
